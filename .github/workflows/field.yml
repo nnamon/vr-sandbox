@@ -1,0 +1,174 @@
+name: field
+
+# Builds vr-field on native amd64 + arm64 runners (no QEMU emulation),
+# smoke-tests each arch, then merges the per-arch digests into a single
+# multi-arch nnamon/vr-field manifest. Kept separate from the vr-sandbox
+# workflow so field changes do not rebuild the much larger sandbox/vpn images.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile.field'
+      - 'field-build.sh'
+      - 'field-tools.txt'
+      - 'smoke-field.sh'
+      - '.github/workflows/field.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile.field'
+      - 'field-build.sh'
+      - 'field-tools.txt'
+      - 'smoke-field.sh'
+      - '.github/workflows/field.yml'
+  workflow_dispatch:
+
+env:
+  FIELD_IMAGE: nnamon/vr-field
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build vr-field (${{ matrix.arch }}, native)
+        id: build
+        uses: docker/build-push-action@v5
+        continue-on-error: true
+        with:
+          context: .
+          file: Dockerfile.field
+          platforms: ${{ matrix.platform }}
+          outputs: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', 'nnamon/vr-field') || 'type=cacheonly' }}
+          cache-from: type=gha,scope=field-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=field-${{ matrix.arch }}
+
+      - name: Build retry vr-field (${{ matrix.arch }})
+        id: build_retry
+        if: |
+          steps.build.outcome == 'failure'
+          && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile.field
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=nnamon/vr-field,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=field-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=field-${{ matrix.arch }}
+
+      - name: Build verdict
+        if: |
+          steps.build.outcome == 'failure'
+          && (steps.build_retry.outcome == '' || steps.build_retry.outcome == 'failure')
+          && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          echo "::error::build failed twice for vr-field/${{ matrix.arch }}"
+          exit 1
+
+      - name: Reclaim buildkit cache
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker buildx prune -af 2>&1 | tail -3
+          docker image prune -af 2>&1 | tail -3
+          df -h /
+
+      - name: Pull image for smoke test
+        id: pull
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          DIGEST="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          if [ -z "$DIGEST" ]; then
+            echo "::error::no build digest available"
+            exit 1
+          fi
+          docker pull "nnamon/vr-field@${DIGEST}"
+          docker tag "nnamon/vr-field@${DIGEST}" "vr-field:latest"
+
+      - name: Smoke test vr-field (${{ matrix.arch }})
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: ./field-build.sh --no-build
+
+      - name: Export digest
+        id: digest
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          echo "${{ matrix.arch }}=${digest}" >> "$GITHUB_OUTPUT"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest artifact
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-field-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  merge:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-field-*
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create manifest list and push vr-field
+        working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create \
+            -t nnamon/vr-field:latest \
+            -t nnamon/vr-field:${{ github.sha }} \
+            $(printf 'nnamon/vr-field@sha256:%s ' *)
+
+      - name: Inspect resulting image
+        run: docker buildx imagetools inspect nnamon/vr-field:latest

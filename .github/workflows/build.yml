@@ -1,6 +1,6 @@
 name: build
 
-# Builds vr-sandbox + vr-vpn + vr-field images on native runners per arch (no
+# Builds vr-sandbox + vr-vpn images on native runners per arch (no
 # QEMU emulation), smoke-tests each arch on its own runner, then
 # merges the per-arch digests into a single multi-arch manifest.
 #
@@ -12,6 +12,12 @@ name: build
 on:
   push:
     branches: [main]
+    paths:
+      - 'Dockerfile'
+      - 'Dockerfile.vpn'
+      - 'build.sh'
+      - 'smoke.sh'
+      - 'sandbox-tools.txt'
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -19,7 +25,6 @@ on:
 env:
   SANDBOX_IMAGE: nnamon/vr-sandbox
   VPN_IMAGE: nnamon/vr-vpn
-  FIELD_IMAGE: nnamon/vr-field
 
 jobs:
   # One matrix arm per (image, architecture). Each runs on a NATIVE
@@ -63,20 +68,6 @@ jobs:
             dockerfile: Dockerfile.vpn
             image_ref: nnamon/vr-vpn
             local_tag: vr-vpn
-            arch: arm64
-            runner: ubuntu-24.04-arm
-            platform: linux/arm64
-          - image: field
-            dockerfile: Dockerfile.field
-            image_ref: nnamon/vr-field
-            local_tag: vr-field
-            arch: amd64
-            runner: ubuntu-latest
-            platform: linux/amd64
-          - image: field
-            dockerfile: Dockerfile.field
-            image_ref: nnamon/vr-field
-            local_tag: vr-field
             arch: arm64
             runner: ubuntu-24.04-arm
             platform: linux/arm64
@@ -222,8 +213,6 @@ jobs:
         run: |
           if [ "${{ matrix.image }}" = "sandbox" ]; then
             ./build.sh --no-build
-          elif [ "${{ matrix.image }}" = "field" ]; then
-            ./field-build.sh --no-build
           else
             # vr-vpn sidecar: confirm openvpn binary present + reports
             # a version. Anything beyond a help-string check would need
@@ -264,9 +253,6 @@ jobs:
           - image: vpn
             image_ref: nnamon/vr-vpn
             artifact_prefix: digest-vpn-
-          - image: field
-            image_ref: nnamon/vr-field
-            artifact_prefix: digest-field-
     steps:
       - name: Download digests for ${{ matrix.image }}
         uses: actions/download-artifact@v4
@@ -311,7 +297,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        image_ref: [nnamon/vr-sandbox, nnamon/vr-vpn, nnamon/vr-field]
+        image_ref: [nnamon/vr-sandbox, nnamon/vr-vpn]
     steps:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
