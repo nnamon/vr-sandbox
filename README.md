@@ -31,6 +31,25 @@ docker run -d --name vpn --cap-add NET_ADMIN --device /dev/net/tun \
 docker run --rm -it --network container:vpn -v "$(pwd):/work" -w /work vr-sandbox bash
 ```
 
+## Two images: vr-sandbox and vr-field
+
+`nnamon/vr-sandbox` is the broad CTF/research kitchen-sink image.
+`nnamon/vr-field` (`Dockerfile.field`) is the lighter standard training
+image: base OS and utilities, common language runtimes, build tools,
+debuggers and multi-architecture support (qemu-user-static, binutils/gdb
+multiarch and cross compilers). Specialised tools are installed by the
+agent during a session through the logged network proxy, making tool
+discovery and installation part of the trace.
+
+```bash
+docker pull nnamon/vr-field:latest
+docker run --rm -it nnamon/vr-field:latest bash
+```
+
+Build and smoke-test locally with `./field-build.sh`; see `field-tools.txt`
+for the base inventory. The GitHub workflow builds both images separately
+for amd64 and arm64.
+
 ## Build locally
 
 Only needed if you've modified the Dockerfile — the pre-built image is

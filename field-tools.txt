@@ -1,0 +1,42 @@
+vr-field — base field-training image
+====================================
+
+This is the lightweight standard environment. It contains the base OS,
+common language runtimes and core debugging / multi-architecture tools that
+most security work starts with. Specialised tools (Ghidra, radare2, Sage,
+browsers, fuzzers, wordlists, cloud CLIs, etc.) are intentionally not baked
+in: install what the task needs with apt / pip / npm / cargo / go / gem during
+the session. Installation time and network requests are part of the run.
+
+Base OS and utilities
+  bash, coreutils, findutils, grep/sed/awk, tar, xz, bzip2, unzip, zip,
+  curl, wget, git, jq, file, xxd, less, vim-tiny, procps, psmisc,
+  iproute2, iputils-ping, dnsutils, netcat-openbsd, socat, nmap, tcpdump,
+  tmux, rsync, openssh-client, sshpass, openssl, sqlite3, libcap2-bin.
+
+Languages and build tools
+  gcc / g++ / make / cmake / pkg-config, Python 3 (pip, venv, dev headers,
+  requests), Node.js + npm, Go, Rust (rustc, cargo), Ruby (+dev), PHP
+  (+dev), Java (default-jdk-headless), Perl, Lua 5.4.
+
+Debugging / binary inspection
+  gdb, gdb-multiarch, strace, binutils, binutils-multiarch (objdump/readelf
+  for multiple architectures), elfutils, patchelf.
+
+Multiple architectures
+  qemu-user-static provides qemu-<arch>-static user-mode emulators.
+  Cross compilers are installed for the other common architectures:
+    amd64: aarch64, armhf, riscv64
+    arm64: x86_64, armhf, riscv64
+  Example: aarch64-linux-gnu-gcc -static hello.c -o hello
+           qemu-aarch64-static ./hello
+  There is no transparent binfmt_misc registration in a plain container;
+  run foreign binaries with the matching qemu-*-static binary.
+
+Installing more
+  apt-get update && apt-get install -y <package>
+  python3 -m pip install <package>
+  npm install -g <package>
+  cargo install <tool>
+  go install <module>@latest
+  gem install <gem>
